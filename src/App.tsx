@@ -1,9 +1,9 @@
-import React, { useState, useMemo, type FormEvent } from 'react';
+import React, { useState, useMemo, FormEvent } from 'react';
 
 // ==========================================
 // ★ Google Apps Script (GAS) Web API URL
 // ==========================================
-const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxk4thIeXyE39bL8bEQplwd84oWcWO8J4NHZFbr7vPvHgUj08yRBB2h9xQnCvyFckYzNA/exec';
+const GAS_API_URL = '';
 
 // ==========================================
 // 1. 型定義 (TypeScript)
@@ -14,6 +14,7 @@ type CenterTab = 'shift' | 'skills' | 'absence';
 type SuperAdminTab = 'overview' | 'skills' | 'likes';
 type SkillStatus = 'none' | 'pending' | 'approved';
 type CallSubTab = 'call' | 'absence';
+type AbsenceType = '当日欠勤' | '遅刻';
 
 interface UserProfile {
   id: string;
@@ -39,9 +40,9 @@ interface AbsenceReport {
   userId: string;
   userName: string;
   targetDate: string;
-  type: '当日欠勤' | '遅刻' | '早退';
+  type: AbsenceType;
+  arrivalTime?: string;
   reason: string;
-  note: string;
   reportedAt: string;
 }
 
@@ -186,14 +187,6 @@ const CALL_REASONS: CallReason[] = [
   { id: 4, label: '【相談】 その他', priority: '低', color: 'bg-slate-600 text-white' },
 ];
 
-const ABSENCE_REASONS = [
-  '体調不良・発熱',
-  '交通機関の遅延・運休',
-  '家庭の事情・急用',
-  '怪我・通院',
-  'その他',
-];
-
 const SKILL_DEFINITIONS: Array<{ category: string; label: string; icon: string }> = [
   { category: '発注', label: '入力業務', icon: '💻' },
   { category: '発注', label: '新発注補助Ｓ操作', icon: '🖥️' },
@@ -230,17 +223,42 @@ const DEFAULT_STAFF_USER: UserProfile = {
   monthlyLikeLimit: 3,
 };
 
-const SHIFT_SCHEDULE = {
-  targetWeek: '2026年11月23日(月) 〜 11月29日(日)',
-  deadline: '2026年11月20日(金) 23:59',
+// シフト提出の月別締切設定（当月：2026年11月 / 翌月：2026年12月）
+const SHIFT_MONTH_CONFIGS: Record<string, {
+  year: number;
+  month: number;
+  label: string;
+  targetPeriodText: string;
+  deadlineText: string;
+  deadlineBadge: string;
+  isClosed: boolean;
+}> = {
+  '2026-11': {
+    year: 2026,
+    month: 11,
+    label: '2026年11月分（当月）',
+    targetPeriodText: '2026年11月1日(日) 〜 11月30日(月) 分',
+    deadlineText: '2026年10月25日(日) 23:59 締切済（追加変更のみ）',
+    deadlineBadge: '当月分・締切済',
+    isClosed: false,
+  },
+  '2026-12': {
+    year: 2026,
+    month: 12,
+    label: '2026年12月分（翌月）',
+    targetPeriodText: '2026年12月1日(火) 〜 12月31日(木) 分',
+    deadlineText: '2026年11月27日(金) 23:59 まで',
+    deadlineBadge: '翌月分・受付中',
+    isClosed: false,
+  },
 };
 
 const INITIAL_CONFIRMED_SHIFTS: ConfirmedShiftItem[] = [
-  { id: 'cs1', date: '2026-11-19', dayOfWeek: '木', timeRange: '09:00 〜 18:00 (休1h)', task: '【出荷】ピッキング ＨＴ' },
-  { id: 'cs2', date: '2026-11-20', dayOfWeek: '金', timeRange: '09:00 〜 18:00 (休1h)', task: '【入荷】入荷照合' },
-  { id: 'cs3', date: '2026-11-21', dayOfWeek: '土', timeRange: '10:00 〜 16:00 (休1h)', task: '【棚入】棚入' },
-  { id: 'cs4', date: '2026-11-23', dayOfWeek: '月', timeRange: '09:00 〜 18:00 (休1h)', task: '【出荷】ピッキング ＨＴ' },
-  { id: 'cs5', date: '2026-11-25', dayOfWeek: '水', timeRange: '09:00 〜 17:00 (休1h)', task: '【出荷】受注引当（集計）' },
+  { id: 'cs1', date: '2026-11-25', dayOfWeek: '水', timeRange: '09:00 〜 18:00 (休1h)', task: '【出荷】ピッキング ＨＴ' },
+  { id: 'cs2', date: '2026-11-26', dayOfWeek: '木', timeRange: '09:00 〜 18:00 (休1h)', task: '【入荷】入荷照合' },
+  { id: 'cs3', date: '2026-11-28', dayOfWeek: '土', timeRange: '10:00 〜 16:00 (休1h)', task: '【棚入】棚入' },
+  { id: 'cs4', date: '2026-12-01', dayOfWeek: '火', timeRange: '09:00 〜 18:00 (休1h)', task: '【出荷】ピッキング ＨＴ' },
+  { id: 'cs5', date: '2026-12-03', dayOfWeek: '木', timeRange: '09:00 〜 17:00 (休1h)', task: '【出荷】受注引当（集計）' },
 ];
 
 const INITIAL_STAFF_LIST: PersonItem[] = [
@@ -304,20 +322,25 @@ const INITIAL_MESSAGE_GROUPS: MessageGroup[] = [
   }
 ];
 
+// ★ スキル分布：7段階（SS級〜E級 / 全1,029名）
 const SKILL_TIERS: SkillTier[] = [
-  { name: 'マスター', level: 'S級', range: '18個以上', min: 18, max: 21, count: 52, percentage: 5.1, barColor: 'bg-amber-500', badgeBg: 'bg-amber-100 text-amber-800 border-amber-300' },
-  { name: 'プロ', level: 'A級', range: '14〜17個', min: 14, max: 17, count: 160, percentage: 15.5, barColor: 'bg-purple-500', badgeBg: 'bg-purple-100 text-purple-800 border-purple-300' },
-  { name: 'アドバンス', level: 'B級', range: '10〜13個', min: 10, max: 13, count: 415, percentage: 40.3, barColor: 'bg-indigo-500', badgeBg: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
-  { name: 'スタンダード', level: 'C級', range: '6〜9個', min: 6, max: 9, count: 322, percentage: 31.3, barColor: 'bg-blue-500', badgeBg: 'bg-blue-100 text-blue-800 border-blue-300' },
-  { name: 'エントリー', level: 'D級', range: '0～5個', min: 0, max: 5, count: 80, percentage: 7.8, barColor: 'bg-slate-400', badgeBg: 'bg-slate-100 text-slate-700 border-slate-300' },
+  { name: 'グランドマスター', level: 'SS級', range: '20〜21個', min: 20, max: 21, count: 15,  percentage: 1.5,  barColor: 'bg-rose-500',    badgeBg: 'bg-rose-100 text-rose-800 border-rose-300' },
+  { name: 'マスター',         level: 'S級',  range: '17〜19個', min: 17, max: 19, count: 67,  percentage: 6.5,  barColor: 'bg-amber-500',   badgeBg: 'bg-amber-100 text-amber-800 border-amber-300' },
+  { name: 'プロ',             level: 'A級',  range: '14〜16個', min: 14, max: 16, count: 130, percentage: 12.6, barColor: 'bg-purple-500',  badgeBg: 'bg-purple-100 text-purple-800 border-purple-300' },
+  { name: 'アドバンス',       level: 'B級',  range: '11〜13個', min: 11, max: 13, count: 305, percentage: 29.6, barColor: 'bg-indigo-500',  badgeBg: 'bg-indigo-100 text-indigo-800 border-indigo-300' },
+  { name: 'スタンダード',     level: 'C級',  range: '8〜10個',  min: 8,  max: 10, count: 290, percentage: 28.2, barColor: 'bg-blue-500',    badgeBg: 'bg-blue-100 text-blue-800 border-blue-300' },
+  { name: 'ビギナー',         level: 'D級',  range: '4〜7個',   min: 4,  max: 7,  count: 187, percentage: 18.2, barColor: 'bg-teal-500',    badgeBg: 'bg-teal-100 text-teal-800 border-teal-300' },
+  { name: 'エントリー',       level: 'E級',  range: '0〜3個',   min: 0,  max: 3,  count: 35,  percentage: 3.4,  barColor: 'bg-slate-400',   badgeBg: 'bg-slate-100 text-slate-700 border-slate-300' },
 ];
 
 const SKILL_COUNT_DISTRIBUTION: Record<number, number> = {
-  21: 5, 20: 10, 19: 15, 18: 22,
-  17: 30, 16: 40, 15: 45, 14: 45,
-  13: 80, 12: 110, 11: 115, 10: 110,
-  9: 90, 8: 90, 7: 72, 6: 70,
-  5: 25, 4: 20, 3: 15, 2: 10, 1: 6, 0: 4
+  21: 5, 20: 10,
+  19: 15, 18: 22, 17: 30,
+  16: 40, 15: 45, 14: 45,
+  13: 80, 12: 110, 11: 115,
+  10: 110, 9: 90, 8: 90,
+  7: 72, 6: 70, 5: 25, 4: 20,
+  3: 15, 2: 10, 1: 6, 0: 4
 };
 
 const WORK_HISTORY: Record<string, MonthData> = {
@@ -406,11 +429,19 @@ const NAV_TABS = [
   { id: 'skills', label: 'スキル/分布', color: 'text-amber-600', path: 'M9 12l2 2 4-4M7.835 4.697a3.42 3.42 0 001.946-.806 3.42 3.42 0 014.438 0 3.42 3.42 0 001.946.806 3.42 3.42 0 013.138 3.138 3.42 3.42 0 00.806 1.946 3.42 3.42 0 010 4.438 3.42 3.42 0 00-.806 1.946 3.42 3.42 0 01-3.138 3.138 3.42 3.42 0 00-1.946.806 3.42 3.42 0 01-4.438 0 3.42 3.42 0 00-1.946-.806 3.42 3.42 0 01-3.138-3.138 3.42 3.42 0 00-.806-1.946 3.42 3.42 0 010-4.438 3.42 3.42 0 00.806-1.946 3.42 3.42 0 013.138-3.138z' },
 ];
 
+// ★ いいね送信フォーム（カテゴリをプルダウン選択 ➔ コメント一覧からタップ選択）
 const FastLikeForm: React.FC<FastLikeFormProps> = ({ sentCount, monthlyLikeLimit, targetList, messageGroups, onSend }) => {
   const [selectedTarget, setSelectedTarget] = useState<string>(targetList[0]?.id || '');
-  const [message, setMessage] = useState<string>('');
+  const [selectedCategory, setSelectedCategory] = useState<string>(messageGroups[0]?.label || '');
+  const [selectedMessage, setSelectedMessage] = useState<string>('');
 
   const effectiveTarget = targetList.some(t => t.id === selectedTarget) ? selectedTarget : (targetList[0]?.id || '');
+  const activeGroup = messageGroups.find(g => g.label === selectedCategory) || messageGroups[0];
+
+  const handleCategoryChange = (newCat: string) => {
+    setSelectedCategory(newCat);
+    setSelectedMessage('');
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -418,12 +449,12 @@ const FastLikeForm: React.FC<FastLikeFormProps> = ({ sentCount, monthlyLikeLimit
       alert('送信相手を選択してください。');
       return;
     }
-    if (!message) {
-      alert('メッセージを選択してください。');
+    if (!selectedMessage) {
+      alert('下のコメント一覧からメッセージをタップして選択してください。');
       return;
     }
-    onSend(effectiveTarget, message);
-    setMessage('');
+    onSend(effectiveTarget, selectedMessage);
+    setSelectedMessage('');
   };
 
   if (sentCount >= monthlyLikeLimit) {
@@ -435,42 +466,75 @@ const FastLikeForm: React.FC<FastLikeFormProps> = ({ sentCount, monthlyLikeLimit
   }
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-3 w-full">
+    <form onSubmit={handleSubmit} className="space-y-3.5 w-full">
       <div>
-        <label className="text-xs font-medium text-slate-600 block mb-1">送信相手（自センターメンバー）</label>
+        <label className="text-xs font-bold text-slate-600 block mb-1">1. 送信相手（自センターメンバー）</label>
         <select
           value={effectiveTarget}
           onChange={(e) => setSelectedTarget(e.target.value)}
-          className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm focus:border-indigo-500 focus:bg-white"
+          className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-sm font-bold text-slate-800 focus:border-indigo-500 focus:bg-white"
         >
           {targetList.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
         </select>
       </div>
+
       <div>
-        <label className="text-xs font-medium text-slate-600 block mb-1">感謝のメッセージ（定型文から選択）</label>
+        <label className="text-xs font-bold text-slate-600 block mb-1">2. メッセージのカテゴリを選択</label>
         <select
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2 text-sm focus:border-indigo-500 focus:bg-white"
-          required
+          value={activeGroup?.label || ''}
+          onChange={(e) => handleCategoryChange(e.target.value)}
+          className="w-full bg-rose-50/60 border border-rose-300 rounded-lg p-2.5 text-sm font-bold text-rose-900 focus:border-rose-500 focus:bg-white"
         >
-          <option value="" disabled>メッセージを選択してください</option>
-          {messageGroups.map((group, idx) => (
-            <optgroup key={idx} label={`【${group.label}】`}>
-              {group.options.map((opt, i) => (
-                <option key={i} value={opt}>{opt}</option>
-              ))}
-            </optgroup>
+          {messageGroups.map((group) => (
+            <option key={group.label} value={group.label}>
+              【{group.label}】（{group.options.length}件）
+            </option>
           ))}
         </select>
       </div>
+
+      <div>
+        <label className="text-xs font-bold text-slate-600 block mb-1.5">3. 感謝のコメントをタップして選択</label>
+        <div className="space-y-1.5">
+          {activeGroup?.options.map((opt, idx) => {
+            const isSelected = selectedMessage === opt;
+            return (
+              <button
+                type="button"
+                key={idx}
+                onClick={() => setSelectedMessage(opt)}
+                className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-center justify-between ${
+                  isSelected
+                    ? 'bg-rose-50 border-rose-500 text-rose-950 font-bold ring-1 ring-rose-500 shadow-xs'
+                    : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+                }`}
+              >
+                <span className="leading-snug pr-2">{opt}</span>
+                <span
+                  className={`shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                    isSelected ? 'bg-rose-500 text-white' : 'bg-white border border-slate-300 text-transparent'
+                  }`}
+                >
+                  ✓
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <button
         type="submit"
-        className="w-full bg-rose-500 hover:bg-rose-600 text-white font-bold py-2.5 rounded-lg text-sm shadow active:scale-95 transition-all"
+        disabled={!selectedMessage}
+        className={`w-full font-bold py-3 rounded-xl text-sm shadow transition-all ${
+          selectedMessage
+            ? 'bg-rose-500 hover:bg-rose-600 text-white active:scale-95'
+            : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+        }`}
       >
-        感謝のカードを直接送る（いいね +1）
+        {selectedMessage ? 'この内容で感謝カードを直接送る（いいね +1）' : 'コメントをタップして選択してください'}
       </button>
     </form>
   );
@@ -480,41 +544,36 @@ const FastLikeForm: React.FC<FastLikeFormProps> = ({ sentCount, monthlyLikeLimit
 // 4. アプリケーション本体
 // ==========================================
 export default function App() {
-  // ログイン状態（本番は未ログインから開始）
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
   const [loginId, setLoginId] = useState<string>('');
   const [loginPassword, setLoginPassword] = useState<string>('');
   const [loginError, setLoginError] = useState<string>('');
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
 
-  // ユーザー情報とマスターデータ（スプレッドシート連携で更新される）
   const [currentUser, setCurrentUser] = useState<UserProfile>(DEFAULT_STAFF_USER);
   const [staffList, setStaffList] = useState<PersonItem[]>(INITIAL_STAFF_LIST);
   const [likeTargetList, setLikeTargetList] = useState<PersonItem[]>(INITIAL_LIKE_TARGETS);
   const [messageGroups, setMessageGroups] = useState<MessageGroup[]>(INITIAL_MESSAGE_GROUPS);
   const [confirmedShifts, setConfirmedShifts] = useState<ConfirmedShiftItem[]>(INITIAL_CONFIRMED_SHIFTS);
 
-  // 画面タブ状態
   const [currentTab, setCurrentTab] = useState<string>('shift');
   const [callSubTab, setCallSubTab] = useState<CallSubTab>('call');
-  const [shiftSubTab, setShiftSubTab] = useState<ShiftSubTab>('confirmed');
+  const [shiftSubTab, setShiftSubTab] = useState<ShiftSubTab>('submit');
   const [centerTab, setCenterTab] = useState<CenterTab>('shift');
   const [superAdminTab, setSuperAdminTab] = useState<SuperAdminTab>('overview');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
-  // 給与表示トグル（実績金額のみに使用）
   const [isMoneyVisible, setIsMoneyVisible] = useState<boolean>(false);
-  const [isDeadlinePassed] = useState<boolean>(false);
 
   // 社員呼び出し関連
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [callTargetStaff, setCallTargetStaff] = useState<string>('all');
 
-  // 当日欠勤・遅刻連絡関連
+  // 当日欠勤・遅刻連絡関連（「早退」削除・自由記入のみ・遅刻時は到着時刻あり）
   const [absenceDate, setAbsenceDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
-  const [absenceType, setAbsenceType] = useState<'当日欠勤' | '遅刻' | '早退'>('当日欠勤');
-  const [absenceReason, setAbsenceReason] = useState<string>(ABSENCE_REASONS[0]);
-  const [absenceNote, setAbsenceNote] = useState<string>('');
+  const [absenceType, setAbsenceType] = useState<AbsenceType>('当日欠勤');
+  const [arrivalTime, setArrivalTime] = useState<string>('10:00');
+  const [absenceReasonText, setAbsenceReasonText] = useState<string>('');
   const [absenceReports, setAbsenceReports] = useState<AbsenceReport[]>([
     {
       id: 1,
@@ -523,13 +582,13 @@ export default function App() {
       userName: '奥山 政幸',
       targetDate: new Date().toISOString().split('T')[0],
       type: '遅刻',
-      reason: '交通機関の遅延・運休',
-      note: '電車遅延のため30分ほど遅れて到着します。',
+      arrivalTime: '09:45',
+      reason: 'JR東海道線の信号点検による電車遅延のため',
       reportedAt: '08:15',
     },
   ]);
 
-  // いいね（サンクスカード）関連（所長承認なし・即時反映）
+  // いいね（サンクスカード）関連
   const [sentCount, setSentCount] = useState<number>(1);
   const [allMessages, setAllMessages] = useState<LikeMessage[]>([
     { id: 1, center: '伊勢原', fromId: '1002', fromName: '堀田 大暉', toId: '1001', toName: '佐々木 深', text: '朝の荷卸し手伝っていただき助かりました！', sentAt: '11/18 08:45' },
@@ -551,13 +610,13 @@ export default function App() {
 
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({ '出荷': true });
 
-  // 希望シフト入力関連
-  const [shiftDates, setShiftDates] = useState<Record<number, number[]>>({});
-  const [shiftSubmitted, setShiftSubmitted] = useState<boolean>(false);
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  // ★ 希望シフト入力関連（当月2026-11 と 翌月2026-12 の2ヶ月管理）
+  const [shiftViewMonth, setShiftViewMonth] = useState<string>('2026-12');
+  const [shiftDates, setShiftDates] = useState<Record<string, number[]>>({});
+  const [shiftSubmittedMonths, setShiftSubmittedMonths] = useState<Record<string, boolean>>({});
+  const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [tempHours, setTempHours] = useState<number[]>([]);
   const HOURS: number[] = [9, 10, 11, 12, 13, 14, 15, 16];
-  const TOTAL_DAYS = 30;
 
   // 勤務実績の月度選択
   const [selectedMonth, setSelectedMonth] = useState<string>('2026-11');
@@ -581,7 +640,7 @@ export default function App() {
   };
 
   // ==========================================
-  // ログイン処理（社員番号に応じて権限・画面を自動振り分け）
+  // ログイン処理
   // ==========================================
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
@@ -597,7 +656,6 @@ export default function App() {
 
     setIsLoggingIn(true);
 
-    // 1. GAS_API_URL が設定されている場合はスプレッドシートで認証・データ一括取得
     if (GAS_API_URL) {
       const res = await postToGas('login', { id, password: pw });
       setIsLoggingIn(false);
@@ -607,7 +665,6 @@ export default function App() {
         setCurrentUser(user);
         if (Array.isArray(res.staffList)) setStaffList(res.staffList);
         if (Array.isArray(res.likeTargets)) {
-          // 自分自身を送信相手から除外
           setLikeTargetList(res.likeTargets.filter((t: PersonItem) => t.id !== user.id));
         }
         if (Array.isArray(res.messageGroups) && res.messageGroups.length > 0) {
@@ -630,11 +687,10 @@ export default function App() {
       }
     }
 
-    // 2. GAS_API_URL 未設定時のローカルデモ認証（テスト用）
+    // GAS未設定時のローカルデモ認証
     setTimeout(() => {
       setIsLoggingIn(false);
       if (id === 'admin' || id.startsWith('9')) {
-        // 本部社員（全センター閲覧）
         setCurrentUser({
           id,
           name: 'SC本部 管理者',
@@ -646,7 +702,6 @@ export default function App() {
         });
         setIsLoggedIn(true);
       } else if (id.startsWith('2') || id.startsWith('c')) {
-        // センター社員（自センター管理画面のみ）
         const centerObj = CENTERS_DATA.find(c => c.id === id) || CENTERS_DATA.find(c => c.id === 'c1410')!;
         setCurrentUser({
           id,
@@ -659,7 +714,6 @@ export default function App() {
         });
         setIsLoggedIn(true);
       } else {
-        // パート社員（自センターの自分の画面のみ）
         setCurrentUser({
           id,
           name: id === '1001' ? '佐々木 深' : `パート社員 (${id})`,
@@ -684,7 +738,47 @@ export default function App() {
   };
 
   // ==========================================
-  // 各種計算ロジック
+  // カレンダー生成（当月・翌月の実曜日に対応）
+  // ==========================================
+  const activeMonthConfig = SHIFT_MONTH_CONFIGS[shiftViewMonth] || SHIFT_MONTH_CONFIGS['2026-12'];
+
+  const calendarCells = useMemo(() => {
+    const { year, month } = activeMonthConfig;
+    const firstDayOfWeek = new Date(year, month - 1, 1).getDay(); // 0:日 〜 6:土
+    const daysInMonth = new Date(year, month, 0).getDate();
+
+    const cells: Array<{
+      dateKey: string | null;
+      dayNum: number | null;
+      isSunday: boolean;
+    }> = [];
+
+    for (let i = 0; i < firstDayOfWeek; i++) {
+      cells.push({ dateKey: null, dayNum: null, isSunday: i === 0 });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dateKey = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const dow = new Date(year, month - 1, d).getDay();
+      cells.push({ dateKey, dayNum: d, isSunday: dow === 0 });
+    }
+    return cells;
+  }, [activeMonthConfig]);
+
+  // 選択中の表示月における希望日数・希望時間集計
+  const { monthPlannedHours, monthPlannedDays } = useMemo(() => {
+    let hours = 0;
+    let days = 0;
+    Object.entries(shiftDates).forEach(([dateKey, list]) => {
+      if (dateKey.startsWith(shiftViewMonth) && Array.isArray(list) && list.length > 0) {
+        hours += list.length;
+        days += 1;
+      }
+    });
+    return { monthPlannedHours: hours, monthPlannedDays: days };
+  }, [shiftDates, shiftViewMonth]);
+
+  // ==========================================
+  // スキル・実績計算ロジック
   // ==========================================
   const skillCategories: Record<string, SkillItem[]> = useMemo(() => {
     const map: Record<string, SkillItem[]> = {};
@@ -739,18 +833,6 @@ export default function App() {
     return null;
   }, [currentTier, approvedSkillCount]);
 
-  const { totalPlannedHours, totalPlannedDays } = useMemo(() => {
-    let hours = 0;
-    let days = 0;
-    Object.values(shiftDates).forEach((list) => {
-      if (Array.isArray(list) && list.length > 0) {
-        hours += list.length;
-        days += 1;
-      }
-    });
-    return { totalPlannedHours: hours, totalPlannedDays: days };
-  }, [shiftDates]);
-
   const currentMonthData = useMemo(() => {
     return WORK_HISTORY[selectedMonth] || { monthLabel: '', records: [] };
   }, [selectedMonth]);
@@ -779,33 +861,46 @@ export default function App() {
   }, [allMessages, currentUser]);
 
   const displayMoney = (amount: number) => isMoneyVisible ? `¥${amount.toLocaleString()}` : '¥***,***';
-  const isSunday = (day: number) => (day - 1) % 7 === 0;
 
   // ==========================================
   // アクションハンドラ（スプレッドシート同期付き）
   // ==========================================
   const handleShiftSubmit = async () => {
-    setShiftSubmitted(true);
-    setSyncStatus('スプレッドシートへ保存中...');
+    // 表示中の月のシフトデータを抽出
+    const monthShiftDates: Record<string, number[]> = {};
+    Object.entries(shiftDates).forEach(([k, v]) => {
+      if (k.startsWith(shiftViewMonth) && v.length > 0) {
+        monthShiftDates[k] = v;
+      }
+    });
+
+    if (Object.keys(monthShiftDates).length === 0) {
+      alert('提出する希望日を選択してください。');
+      return;
+    }
+
+    setShiftSubmittedMonths(prev => ({ ...prev, [shiftViewMonth]: true }));
+    setSyncStatus('スプレッドシート集計表へ保存中...');
 
     const payload = {
       userId: currentUser.id,
       userName: currentUser.name,
       center: currentUser.center,
-      targetWeek: SHIFT_SCHEDULE.targetWeek,
-      totalHours: totalPlannedHours,
-      totalDays: totalPlannedDays,
-      shiftDates,
+      targetMonth: shiftViewMonth,
+      targetWeek: activeMonthConfig.targetPeriodText,
+      totalHours: monthPlannedHours,
+      totalDays: monthPlannedDays,
+      shiftDates: monthShiftDates,
     };
 
     const res = await postToGas('submitShift', payload);
     if (res && res.success) {
-      setSyncStatus('✓ スプレッドシート同期完了');
+      setSyncStatus('✓ スプレッドシート同期・集計表更新完了');
     } else {
       setSyncStatus(GAS_API_URL ? '※ オフライン保存済' : '✓ 保存完了（デモモード）');
     }
-    setTimeout(() => setSyncStatus(null), 3000);
-    alert(`合計 ${totalPlannedDays}日（${totalPlannedHours}時間）で希望シフトを提出しました。`);
+    setTimeout(() => setSyncStatus(null), 3500);
+    alert(`${activeMonthConfig.label}（合計 ${monthPlannedDays}日・${monthPlannedHours}時間）の希望シフトを提出しました。`);
   };
 
   const handleCallStaff = async (reason: CallReason) => {
@@ -841,6 +936,16 @@ export default function App() {
 
   const handleAbsenceSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const trimmedReason = absenceReasonText.trim();
+    if (!trimmedReason) {
+      alert('理由を入力してください。');
+      return;
+    }
+    if (absenceType === '遅刻' && !arrivalTime) {
+      alert('到着予定時刻を入力してください。');
+      return;
+    }
+
     const now = new Date();
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 
@@ -851,21 +956,20 @@ export default function App() {
       userName: currentUser.name,
       targetDate: absenceDate,
       type: absenceType,
-      reason: absenceReason,
-      note: absenceNote,
+      arrivalTime: absenceType === '遅刻' ? arrivalTime : undefined,
+      reason: trimmedReason,
       reportedAt: timeStr,
     };
 
     setSyncStatus('欠勤・遅刻連絡を送信中...');
     const res = await postToGas('reportAbsence', newReport as unknown as Record<string, unknown>);
     setAbsenceReports(prev => [newReport, ...prev]);
-    setAbsenceNote('');
+    setAbsenceReasonText('');
     setSyncStatus(res?.success ? '✓ センター社員へ連絡完了' : '✓ 連絡を送信しました');
     setTimeout(() => setSyncStatus(null), 3000);
     alert(`${absenceDate} の「${absenceType}」連絡を${currentUser.center}センターの社員へ送信しました。`);
   };
 
-  // いいね送信（所長承認なし・本人に直接届く）
   const handleSendLike = async (targetId: string, message: string) => {
     if (targetId === currentUser.id) {
       alert('自分自身には送信できません。');
@@ -922,19 +1026,25 @@ export default function App() {
     });
   };
 
-  const openShiftModal = (day: number) => {
-    if (isDeadlinePassed || isSunday(day)) return;
-    setSelectedDay(day);
-    setTempHours(shiftDates[day] || []);
+  const openShiftModal = (dateKey: string, isSunday: boolean) => {
+    if (activeMonthConfig.isClosed || isSunday) return;
+    setSelectedDateKey(dateKey);
+    setTempHours(shiftDates[dateKey] || []);
   };
   const toggleHour = (h: number) => {
     setTempHours(prev => prev.includes(h) ? prev.filter(x => x !== h) : [...prev, h].sort((a, b) => a - b));
   };
   const saveHours = () => {
-    if (selectedDay !== null) {
-      setShiftDates(prev => ({ ...prev, [selectedDay]: tempHours }));
+    if (selectedDateKey !== null) {
+      setShiftDates(prev => ({ ...prev, [selectedDateKey]: tempHours }));
     }
-    setSelectedDay(null);
+    setSelectedDateKey(null);
+  };
+
+  const formatModalDateTitle = (dateKey: string) => {
+    const parts = dateKey.split('-');
+    if (parts.length !== 3) return dateKey;
+    return `${Number(parts[1])}月${Number(parts[2])}日`;
   };
 
   // ==========================================
@@ -944,7 +1054,7 @@ export default function App() {
     <div className="flex flex-col h-screen w-full max-w-md mx-auto bg-slate-100 select-none overflow-hidden text-slate-800 relative">
 
       {/* ==========================================
-          ログイン画面（社員番号による権限自動判定）
+          ログイン画面
          ========================================== */}
       {!isLoggedIn && (
         <div className="flex-1 overflow-y-auto flex items-center justify-center p-4 bg-slate-900">
@@ -996,7 +1106,6 @@ export default function App() {
               </button>
             </form>
 
-            {/* 動作確認用クイック入力（不要になったら削除可能） */}
             <div className="mt-6 pt-4 border-t border-slate-100">
               <p className="text-[10px] font-bold text-slate-400 mb-2 text-center">【テスト用 クイックID入力】</p>
               <div className="grid grid-cols-3 gap-1.5">
@@ -1028,15 +1137,17 @@ export default function App() {
       )}
 
       {/* ==========================================
-          ログイン後画面（権限ごとに厳格に分離）
+          ログイン後画面
          ========================================== */}
       {isLoggedIn && (
         <>
           {/* 1時間単位選択モーダル */}
-          {selectedDay !== null && (
+          {selectedDateKey !== null && (
             <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-end sm:items-center justify-center sm:p-4 pb-0">
               <div className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-xl p-5 shadow-2xl">
-                <h3 className="font-bold text-lg mb-4 text-center text-slate-800">{selectedDay}日 の希望時間</h3>
+                <h3 className="font-bold text-lg mb-4 text-center text-slate-800">
+                  {formatModalDateTitle(selectedDateKey)} の希望時間
+                </h3>
                 <div className="grid grid-cols-2 gap-2 mb-4 w-full">
                   {HOURS.map(h => {
                     const isSelected = tempHours.includes(h);
@@ -1052,7 +1163,7 @@ export default function App() {
                   <button onClick={() => setTempHours([])} className="flex-1 bg-slate-100 text-slate-500 py-2 rounded-lg text-xs font-bold border border-slate-200">クリア (休み)</button>
                 </div>
                 <div className="flex space-x-2.5 w-full">
-                  <button onClick={() => setSelectedDay(null)} className="flex-1 border-2 border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-bold">キャンセル</button>
+                  <button onClick={() => setSelectedDateKey(null)} className="flex-1 border-2 border-slate-200 text-slate-600 py-2.5 rounded-xl text-sm font-bold">キャンセル</button>
                   <button onClick={saveHours} className="flex-[2] bg-indigo-600 text-white py-2.5 rounded-xl text-sm font-bold shadow-md active:scale-95 transition-transform">決定 ({tempHours.length}時間)</button>
                 </div>
               </div>
@@ -1060,7 +1171,7 @@ export default function App() {
           )}
 
           {/* ==========================================
-              画面1：パート個人画面（自センター・本人のみ）
+              画面1：パート個人画面
              ========================================== */}
           {currentUser.role === 'staff' && (
             <>
@@ -1166,7 +1277,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* 当日急遽欠勤・遅刻連絡フォーム */}
+                    {/* ★ 当日急遽欠勤・遅刻連絡フォーム（早退なし・プルダウンなし・例文なし） */}
                     {callSubTab === 'absence' && (
                       <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
                         <div className="mb-3">
@@ -1176,7 +1287,7 @@ export default function App() {
                           </p>
                         </div>
 
-                        <form onSubmit={handleAbsenceSubmit} className="space-y-3">
+                        <form onSubmit={handleAbsenceSubmit} className="space-y-3.5">
                           <div>
                             <label className="text-xs font-bold text-slate-600 block mb-1">対象日</label>
                             <input
@@ -1190,13 +1301,13 @@ export default function App() {
 
                           <div>
                             <label className="text-xs font-bold text-slate-600 block mb-1">連絡区分</label>
-                            <div className="grid grid-cols-3 gap-2">
-                              {(['当日欠勤', '遅刻', '早退'] as const).map((t) => (
+                            <div className="grid grid-cols-2 gap-2">
+                              {(['当日欠勤', '遅刻'] as const).map((t) => (
                                 <button
                                   type="button"
                                   key={t}
                                   onClick={() => setAbsenceType(t)}
-                                  className={`py-2 rounded-lg text-xs font-bold border transition-colors ${
+                                  className={`py-2.5 rounded-lg text-xs font-bold border transition-colors ${
                                     absenceType === t
                                       ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
                                       : 'bg-slate-50 text-slate-600 border-slate-200'
@@ -1208,27 +1319,29 @@ export default function App() {
                             </div>
                           </div>
 
-                          <div>
-                            <label className="text-xs font-bold text-slate-600 block mb-1">理由</label>
-                            <select
-                              value={absenceReason}
-                              onChange={(e) => setAbsenceReason(e.target.value)}
-                              className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-sm"
-                            >
-                              {ABSENCE_REASONS.map((r) => (
-                                <option key={r} value={r}>{r}</option>
-                              ))}
-                            </select>
-                          </div>
+                          {absenceType === '遅刻' && (
+                            <div>
+                              <label className="text-xs font-bold text-slate-600 block mb-1">到着予定時刻</label>
+                              <input
+                                type="time"
+                                value={arrivalTime}
+                                onChange={(e) => setArrivalTime(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-sm font-bold text-slate-800"
+                                required
+                              />
+                            </div>
+                          )}
 
                           <div>
-                            <label className="text-xs font-bold text-slate-600 block mb-1">詳細・到着予定時刻など（任意）</label>
+                            <label className="text-xs font-bold text-slate-600 block mb-1">
+                              {absenceType === '当日欠勤' ? '欠勤理由' : '遅刻理由'}
+                            </label>
                             <textarea
-                              value={absenceNote}
-                              onChange={(e) => setAbsenceNote(e.target.value)}
-                              placeholder="例：38度の発熱があるため本日お休みします / 電車遅延のため10時頃出社します"
+                              value={absenceReasonText}
+                              onChange={(e) => setAbsenceReasonText(e.target.value)}
                               rows={3}
                               className="w-full bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-sm focus:border-rose-500 focus:bg-white"
+                              required
                             />
                           </div>
 
@@ -1244,21 +1357,21 @@ export default function App() {
                   </div>
                 )}
 
-                {/* タブ2：シフト・給与（確定シフト / 希望提出 / 勤務実績） */}
+                {/* タブ2：シフト・給与（希望提出 / 確定シフト / 勤務実績） */}
                 {currentTab === 'shift' && (
                   <div className="w-full space-y-3">
                     <div className="flex bg-slate-200 p-1 rounded-xl w-full box-border">
-                      <button
-                        onClick={() => setShiftSubTab('confirmed')}
-                        className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${shiftSubTab === 'confirmed' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
-                      >
-                        確定シフト
-                      </button>
                       <button
                         onClick={() => setShiftSubTab('submit')}
                         className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${shiftSubTab === 'submit' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
                       >
                         希望提出
+                      </button>
+                      <button
+                        onClick={() => setShiftSubTab('confirmed')}
+                        className={`flex-1 py-2 text-xs font-bold rounded-lg transition-all ${shiftSubTab === 'confirmed' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
+                      >
+                        確定シフト
                       </button>
                       <button
                         onClick={() => setShiftSubTab('history')}
@@ -1268,14 +1381,133 @@ export default function App() {
                       </button>
                     </div>
 
-                    {/* サブタブA：確定シフト確認 */}
+                    {/* ★ サブタブA：希望シフト提出（翌月まで表示・締切対象期間の明確化） */}
+                    {shiftSubTab === 'submit' && (
+                      <div className="space-y-3 w-full">
+                        {/* 当月 / 翌月 切り替えタブ */}
+                        <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs">
+                          {Object.entries(SHIFT_MONTH_CONFIGS).map(([mKey, cfg]) => {
+                            const isSelected = shiftViewMonth === mKey;
+                            return (
+                              <button
+                                key={mKey}
+                                onClick={() => setShiftViewMonth(mKey)}
+                                className={`py-2 px-2 rounded-lg text-xs font-bold transition-all flex flex-col items-center ${
+                                  isSelected
+                                    ? 'bg-indigo-600 text-white shadow-xs'
+                                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                                }`}
+                              >
+                                <span>{cfg.label}</span>
+                                <span className={`text-[9px] mt-0.5 px-1.5 rounded-full ${
+                                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-500'
+                                }`}>
+                                  {cfg.deadlineBadge}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* いつの分までが締め切りかを分かりやすく強調表示 */}
+                        <div className="p-3.5 rounded-xl shadow-sm border-2 border-amber-400 bg-amber-50/90 box-border">
+                          <div className="flex items-center justify-between mb-1.5">
+                            <span className="text-[11px] font-black text-amber-900 bg-amber-200 px-2 py-0.5 rounded">
+                              ⏰ 提出締切の対象期間
+                            </span>
+                            <span className="text-[11px] font-bold text-indigo-800">
+                              {activeMonthConfig.label}
+                            </span>
+                          </div>
+                          <div className="bg-white p-2.5 rounded-lg border border-amber-200 space-y-1">
+                            <div className="text-xs text-slate-700">
+                              対象シフト：<span className="font-black text-indigo-950">{activeMonthConfig.targetPeriodText}</span>
+                            </div>
+                            <div className="text-xs text-slate-700">
+                              提出締切日：<span className="font-black text-red-600 text-sm underline decoration-red-400 decoration-2">{activeMonthConfig.deadlineText}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 希望日数と希望時間の集計 */}
+                        <div className="bg-gradient-to-r from-indigo-700 to-indigo-900 text-white p-4 rounded-xl shadow-md w-full box-border">
+                          <div className="text-[11px] text-indigo-200 mb-1">{activeMonthConfig.label} 希望入力集計</div>
+                          <div className="flex justify-between items-end">
+                            <div>
+                              <div className="text-xs text-indigo-200">希望出勤日数</div>
+                              <div className="text-2xl font-black">{monthPlannedDays} <span className="text-xs font-normal">日</span></div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-xs text-indigo-200">月間希望合計時間</div>
+                              <div className="text-2xl font-black text-amber-300">{monthPlannedHours} <span className="text-xs font-normal text-white">時間</span></div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* カレンダー本体 */}
+                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 w-full box-border">
+                          <div className="text-center font-black text-sm text-slate-800 mb-2">
+                            {activeMonthConfig.year}年 {activeMonthConfig.month}月
+                          </div>
+                          <div className="grid grid-cols-7 gap-1 text-center mb-4 w-full">
+                            {['日', '月', '火', '水', '木', '金', '土'].map((d, i) => (
+                              <span key={d} className={`text-[10px] font-bold py-1 ${i === 0 ? 'text-red-500' : i === 6 ? 'text-blue-500' : 'text-slate-500'}`}>{d}</span>
+                            ))}
+                            {calendarCells.map((cell, idx) => {
+                              if (!cell.dateKey || !cell.dayNum) {
+                                return <div key={`empty_${idx}`} className="h-12" />;
+                              }
+
+                              const hoursSelected = shiftDates[cell.dateKey] || [];
+                              const isFull = hoursSelected.length === 8;
+                              const isPartial = hoursSelected.length > 0 && !isFull;
+
+                              if (cell.isSunday) {
+                                return (
+                                  <div key={cell.dateKey} className="h-12 min-w-0 w-full rounded-lg flex flex-col items-center justify-center bg-slate-100/80 border border-slate-200 text-slate-400 cursor-not-allowed opacity-70">
+                                    <span className="text-xs font-bold leading-tight text-slate-400">{cell.dayNum}</span>
+                                    <span className="text-[8px] font-bold text-red-400 mt-0.5 scale-95">定休</span>
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <button
+                                  key={cell.dateKey}
+                                  onClick={() => openShiftModal(cell.dateKey!, cell.isSunday)}
+                                  className={`h-12 min-w-0 w-full rounded-lg flex flex-col items-center justify-center transition-all border ${
+                                    isFull ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' :
+                                    isPartial ? 'bg-indigo-100 text-indigo-900 border-indigo-300' :
+                                    'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                                  }`}
+                                >
+                                  <span className="text-xs font-bold leading-tight">{cell.dayNum}</span>
+                                  <span className="text-[8px] font-medium leading-none mt-0.5 scale-95">{isFull ? '8h' : isPartial ? `${hoursSelected.length}h` : '-'}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <button
+                            onClick={handleShiftSubmit}
+                            className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl text-sm shadow-md active:scale-95 transition-transform"
+                          >
+                            {shiftSubmittedMonths[shiftViewMonth]
+                              ? `✓ ${activeMonthConfig.month}月分 提出完了（再提出する）`
+                              : `${activeMonthConfig.month}月分の希望シフトを提出する`}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* サブタブB：確定シフト確認 */}
                     {shiftSubTab === 'confirmed' && (
                       <div className="space-y-3 w-full">
                         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
                           <div className="flex justify-between items-center mb-3">
                             <div>
                               <h3 className="text-sm font-bold text-slate-800">確定済み出勤予定</h3>
-                              <p className="text-[10px] text-slate-500">センター社員が確定したあなたのシフトです</p>
+                              <p className="text-[10px] text-slate-500">スプレッドシートの確定シフト表と連動しています</p>
                             </div>
                             <span className="text-xs bg-emerald-100 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full">
                               計 {confirmedShifts.length} 日
@@ -1317,81 +1549,6 @@ export default function App() {
                               ))}
                             </div>
                           )}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* サブタブB：希望シフト提出（給与予定は非表示・時間と日数のみ表示） */}
-                    {shiftSubTab === 'submit' && (
-                      <div className="space-y-3 w-full">
-                        <div className={`p-3.5 rounded-xl shadow-sm border box-border ${isDeadlinePassed ? 'bg-rose-50 border-rose-200' : 'bg-blue-50 border-blue-200'}`}>
-                          <div className="flex items-center justify-between mb-2">
-                            <span className="text-xs font-bold text-slate-700">【次回シフト提出アナウンス】</span>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${isDeadlinePassed ? 'bg-rose-200 text-rose-900' : 'bg-blue-200 text-blue-900'}`}>{isDeadlinePassed ? '締切終了' : '提出受付中'}</span>
-                          </div>
-                          <div className="text-xs text-slate-600 mb-1">対象期間：<span className="text-indigo-900 font-bold">{SHIFT_SCHEDULE.targetWeek}</span></div>
-                          <div className="text-xs text-slate-600">提出締切：<span className="text-red-600 font-extrabold text-sm">{SHIFT_SCHEDULE.deadline} まで</span></div>
-                        </div>
-
-                        {/* 予定給与は表示せず、希望日数と希望時間のみ表示 */}
-                        <div className="bg-gradient-to-r from-indigo-700 to-indigo-900 text-white p-4 rounded-xl shadow-md w-full box-border">
-                          <div className="text-[11px] text-indigo-200 mb-1">希望シフト入力状況</div>
-                          <div className="flex justify-between items-end">
-                            <div>
-                              <div className="text-xs text-indigo-200">希望出勤日数</div>
-                              <div className="text-2xl font-black">{totalPlannedDays} <span className="text-xs font-normal">日</span></div>
-                            </div>
-                            <div className="text-right">
-                              <div className="text-xs text-indigo-200">月間希望合計時間</div>
-                              <div className="text-2xl font-black text-amber-300">{totalPlannedHours} <span className="text-xs font-normal text-white">時間</span></div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 w-full box-border">
-                          <div className="grid grid-cols-7 gap-1 text-center mb-4 w-full">
-                            {['日', '月', '火', '水', '木', '金', '土'].map((d, i) => (
-                              <span key={d} className={`text-[10px] font-bold py-1 ${i === 0 ? 'text-red-500' : i === 6 ? 'text-blue-500' : 'text-slate-500'}`}>{d}</span>
-                            ))}
-                            {Array.from({ length: TOTAL_DAYS }, (_, i) => i + 1).map((day) => {
-                              const sunday = isSunday(day);
-                              const hoursSelected = shiftDates[day] || [];
-                              const isFull = hoursSelected.length === 8;
-                              const isPartial = hoursSelected.length > 0 && !isFull;
-
-                              if (sunday) {
-                                return (
-                                  <div key={day} className="h-12 min-w-0 w-full rounded-lg flex flex-col items-center justify-center bg-slate-100/80 border border-slate-200 text-slate-400 cursor-not-allowed opacity-70">
-                                    <span className="text-xs font-bold leading-tight text-slate-400">{day}</span>
-                                    <span className="text-[8px] font-bold text-red-400 mt-0.5 scale-95">定休</span>
-                                  </div>
-                                );
-                              }
-
-                              return (
-                                <button
-                                  key={day}
-                                  onClick={() => openShiftModal(day)}
-                                  disabled={isDeadlinePassed}
-                                  className={`h-12 min-w-0 w-full rounded-lg flex flex-col items-center justify-center transition-all border ${
-                                    isFull ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm' :
-                                    isPartial ? 'bg-indigo-100 text-indigo-900 border-indigo-300' :
-                                    'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                                  }`}
-                                >
-                                  <span className="text-xs font-bold leading-tight">{day}</span>
-                                  <span className="text-[8px] font-medium leading-none mt-0.5 scale-95">{isFull ? '8h' : isPartial ? `${hoursSelected.length}h` : '-'}</span>
-                                </button>
-                              );
-                            })}
-                          </div>
-
-                          <button
-                            onClick={handleShiftSubmit}
-                            className="w-full bg-indigo-600 text-white font-bold py-3 rounded-xl text-sm shadow-md active:scale-95 transition-transform"
-                          >
-                            {shiftSubmitted ? '✓ 提出完了（保存済・再提出する）' : 'この内容でシフトを提出する'}
-                          </button>
                         </div>
                       </div>
                     )}
@@ -1472,7 +1629,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* タブ3：いいね（直接送信 ＆ 受信一覧） */}
+                {/* タブ3：いいね（カテゴリ選択 ➔ タップ選択 ＆ 受信一覧） */}
                 {currentTab === 'likes' && (
                   <div className="w-full space-y-4">
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
@@ -1489,7 +1646,6 @@ export default function App() {
                       />
                     </div>
 
-                    {/* 自分宛てに直接届いたサンクスカード一覧 */}
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
                       <div className="flex justify-between items-center mb-3">
                         <h3 className="text-sm font-bold text-slate-800">あなたに届いた感謝カード</h3>
@@ -1521,7 +1677,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* タブ4：スキル/分布 */}
+                {/* タブ4：スキル/分布（7段階表示） */}
                 {currentTab === 'skills' && (
                   <div className="w-full space-y-4">
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
@@ -1615,9 +1771,10 @@ export default function App() {
                       </div>
                     </div>
 
+                    {/* ★ 7段階スキル分布図 */}
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
-                      <h3 className="text-xs font-bold text-slate-800 mb-2">全国パート社員 スキル分布図（1,029名）</h3>
-                      <div className="space-y-2.5">
+                      <h3 className="text-xs font-bold text-slate-800 mb-2">全国パート社員 スキル分布図（7段階・1,029名）</h3>
+                      <div className="space-y-2">
                         {SKILL_TIERS.map((tier) => {
                           const isCurrent = tier.name === currentTier.name;
                           return (
@@ -1631,7 +1788,7 @@ export default function App() {
                                 <span className="text-slate-600 font-bold">{tier.count}名 ({tier.percentage}%)</span>
                               </div>
                               <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
-                                <div className={`h-full ${tier.barColor}`} style={{ width: `${tier.percentage * 2}%` }} />
+                                <div className={`h-full ${tier.barColor}`} style={{ width: `${Math.min(100, tier.percentage * 2.5)}%` }} />
                               </div>
                             </div>
                           );
@@ -1673,8 +1830,8 @@ export default function App() {
                           <span className="text-amber-300 font-bold">あと {nextTierInfo.remaining} スキル</span>
                         </div>
                       ) : (
-                        <div className="text-[11px] bg-amber-500/20 text-amber-200 px-3 py-1.5 rounded-lg text-center font-bold mt-2">
-                          ★ 最高位のマスタークラス（上位5%）に到達しています！
+                        <div className="text-[11px] bg-rose-500/20 text-rose-200 px-3 py-1.5 rounded-lg text-center font-bold mt-2">
+                          ★ 最高位のSS級グランドマスターに到達しています！
                         </div>
                       )}
                     </div>
@@ -1693,7 +1850,7 @@ export default function App() {
           )}
 
           {/* ==========================================
-              画面2：センター社員画面（自センターのみアクセス可）
+              画面2：センター社員画面（自センターのみ）
              ========================================== */}
           {currentUser.role === 'center_admin' && (
             <div className="flex-1 overflow-y-auto px-4 py-4 pb-12 w-full box-border">
@@ -1761,12 +1918,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    <button
-                      onClick={() => alert(`${currentUser.center}センター専用のシフト集計Excelファイルをダウンロードしました。`)}
-                      className="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 rounded-lg text-xs flex items-center justify-center space-x-1 shadow"
-                    >
-                      <span>📊 {currentUser.center}センター専用Excel出力 (シフト確定用)</span>
-                    </button>
+                    <div className="bg-indigo-50/70 p-3 rounded-lg border border-indigo-200 text-[11px] text-indigo-950 space-y-1">
+                      <p className="font-bold">📊 スプレッドシート自動集計連動中</p>
+                      <p className="text-[10px] text-slate-600">
+                        提出された希望シフトはスプレッドシートの「希望シフト集計表」に【日別・時間帯別累計人数】と【担当者別・日別時間帯一覧】として自動反映されます。
+                      </p>
+                    </div>
                   </div>
                 </div>
               )}
@@ -1787,12 +1944,12 @@ export default function App() {
                             </div>
                             <span className="text-[10px] text-slate-500 font-mono">{rep.targetDate} ({rep.reportedAt}受信)</span>
                           </div>
-                          <div className="text-slate-700 font-bold mt-1">理由: {rep.reason}</div>
-                          {rep.note && (
-                            <p className="text-slate-600 bg-white p-2 rounded border border-rose-100 mt-1.5">
-                              {rep.note}
-                            </p>
+                          {rep.arrivalTime && (
+                            <div className="text-rose-800 font-bold mt-1">到着予定時刻: {rep.arrivalTime}</div>
                           )}
+                          <p className="text-slate-700 bg-white p-2 rounded border border-rose-100 mt-1.5">
+                            {rep.reason}
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -1830,7 +1987,7 @@ export default function App() {
           )}
 
           {/* ==========================================
-              画面3：本部社員画面（全19センター統括・閲覧可）
+              画面3：本部社員画面（全19センター）
              ========================================== */}
           {currentUser.role === 'super_admin' && (
             <div className="flex-1 overflow-y-auto px-4 py-4 pb-12 w-full box-border">
@@ -1885,13 +2042,6 @@ export default function App() {
                       <span className="text-base font-black text-rose-600">2 <span className="text-[10px] font-normal">拠点</span></span>
                     </div>
                   </div>
-
-                  <button
-                    onClick={() => alert('全国19センター・1,029名分のシフト希望統合Excelを出力しました。')}
-                    className="w-full bg-indigo-700 hover:bg-indigo-800 text-white font-bold py-2.5 rounded-xl text-xs flex items-center justify-center space-x-1 shadow-md"
-                  >
-                    <span>📥 全国19拠点 統合シフト希望データ (Excel一括出力)</span>
-                  </button>
 
                   <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
                     <h3 className="font-bold text-xs text-slate-800 mb-2">全国19拠点 シフト充足率・稼働状況一覧</h3>
