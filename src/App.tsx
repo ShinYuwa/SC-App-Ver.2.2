@@ -866,7 +866,6 @@ export default function App() {
   // アクションハンドラ（スプレッドシート同期付き）
   // ==========================================
   const handleShiftSubmit = async () => {
-    // 対象月の全日付をキーとして含め、未選択・休み（クリア）の日も空配列 [] として送信する
     const { year, month } = activeMonthConfig;
     const daysInMonth = new Date(year, month, 0).getDate();
     const monthShiftDates: Record<string, number[]> = {};
@@ -874,7 +873,7 @@ export default function App() {
 
     for (let d = 1; d <= daysInMonth; d++) {
       const dKey = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-      const hoursList = Array.isArray(shiftDates[dKey]) ? shiftDates[dKey] : [];
+      const hoursList = Array.isArray(shiftDates[dKey]) ? [...shiftDates[dKey]] : [];
       if (hoursList.length > 0) {
         hasAnySelectedDay = true;
       }
@@ -1036,14 +1035,18 @@ export default function App() {
   const openShiftModal = (dateKey: string, isSunday: boolean) => {
     if (activeMonthConfig.isClosed || isSunday) return;
     setSelectedDateKey(dateKey);
-    setTempHours(shiftDates[dateKey] || []);
+    setTempHours(shiftDates[dateKey] ? [...shiftDates[dateKey]] : []);
   };
   const toggleHour = (h: number) => {
     setTempHours(prev => prev.includes(h) ? prev.filter(x => x !== h) : [...prev, h].sort((a, b) => a - b));
   };
   const saveHours = () => {
     if (selectedDateKey !== null) {
-      setShiftDates(prev => ({ ...prev, [selectedDateKey]: tempHours }));
+      const nextHours = Array.isArray(tempHours) ? [...tempHours] : [];
+      setShiftDates(prev => ({
+        ...prev,
+        [selectedDateKey]: nextHours,
+      }));
     }
     setSelectedDateKey(null);
   };
