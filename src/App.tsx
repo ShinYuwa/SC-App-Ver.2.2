@@ -866,15 +866,22 @@ export default function App() {
   // アクションハンドラ（スプレッドシート同期付き）
   // ==========================================
   const handleShiftSubmit = async () => {
-    // 表示中の月のシフトデータを抽出
+    // 対象月の全日付をキーとして含め、未選択・休み（クリア）の日も空配列 [] として送信する
+    const { year, month } = activeMonthConfig;
+    const daysInMonth = new Date(year, month, 0).getDate();
     const monthShiftDates: Record<string, number[]> = {};
-    Object.entries(shiftDates).forEach(([k, v]) => {
-      if (k.startsWith(shiftViewMonth) && v.length > 0) {
-        monthShiftDates[k] = v;
-      }
-    });
+    let hasAnySelectedDay = false;
 
-    if (Object.keys(monthShiftDates).length === 0) {
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dKey = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const hoursList = Array.isArray(shiftDates[dKey]) ? shiftDates[dKey] : [];
+      if (hoursList.length > 0) {
+        hasAnySelectedDay = true;
+      }
+      monthShiftDates[dKey] = hoursList;
+    }
+
+    if (!hasAnySelectedDay && !shiftSubmittedMonths[shiftViewMonth]) {
       alert('提出する希望日を選択してください。');
       return;
     }
@@ -1277,7 +1284,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* ★ 当日急遽欠勤・遅刻連絡フォーム（早退なし・プルダウンなし・例文なし） */}
+                    {/* ★ 当日急遽欠勤・遅刻連絡フォーム */}
                     {callSubTab === 'absence' && (
                       <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
                         <div className="mb-3">
@@ -1381,10 +1388,9 @@ export default function App() {
                       </button>
                     </div>
 
-                    {/* ★ サブタブA：希望シフト提出（翌月まで表示・締切対象期間の明確化） */}
+                    {/* サブタブA：希望シフト提出 */}
                     {shiftSubTab === 'submit' && (
                       <div className="space-y-3 w-full">
-                        {/* 当月 / 翌月 切り替えタブ */}
                         <div className="grid grid-cols-2 gap-1.5 bg-white p-1.5 rounded-xl border border-slate-200 shadow-xs">
                           {Object.entries(SHIFT_MONTH_CONFIGS).map(([mKey, cfg]) => {
                             const isSelected = shiftViewMonth === mKey;
@@ -1409,7 +1415,6 @@ export default function App() {
                           })}
                         </div>
 
-                        {/* いつの分までが締め切りかを分かりやすく強調表示 */}
                         <div className="p-3.5 rounded-xl shadow-sm border-2 border-amber-400 bg-amber-50/90 box-border">
                           <div className="flex items-center justify-between mb-1.5">
                             <span className="text-[11px] font-black text-amber-900 bg-amber-200 px-2 py-0.5 rounded">
@@ -1429,7 +1434,6 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* 希望日数と希望時間の集計 */}
                         <div className="bg-gradient-to-r from-indigo-700 to-indigo-900 text-white p-4 rounded-xl shadow-md w-full box-border">
                           <div className="text-[11px] text-indigo-200 mb-1">{activeMonthConfig.label} 希望入力集計</div>
                           <div className="flex justify-between items-end">
@@ -1444,7 +1448,6 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* カレンダー本体 */}
                         <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200 w-full box-border">
                           <div className="text-center font-black text-sm text-slate-800 mb-2">
                             {activeMonthConfig.year}年 {activeMonthConfig.month}月
@@ -1553,7 +1556,7 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* サブタブC：勤務実績（月次・年間合計の実績金額のみ表示） */}
+                    {/* サブタブC：勤務実績 */}
                     {shiftSubTab === 'history' && (
                       <div className="space-y-3 w-full">
                         <div className="flex justify-between items-center bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
@@ -1629,7 +1632,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* タブ3：いいね（カテゴリ選択 ➔ タップ選択 ＆ 受信一覧） */}
+                {/* タブ3：いいね */}
                 {currentTab === 'likes' && (
                   <div className="w-full space-y-4">
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
@@ -1677,7 +1680,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* タブ4：スキル/分布（7段階表示） */}
+                {/* タブ4：スキル/分布 */}
                 {currentTab === 'skills' && (
                   <div className="w-full space-y-4">
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
@@ -1771,7 +1774,6 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* ★ 7段階スキル分布図 */}
                     <div className="w-full bg-white p-4 rounded-xl shadow-sm border border-slate-200 box-border">
                       <h3 className="text-xs font-bold text-slate-800 mb-2">全国パート社員 スキル分布図（7段階・1,029名）</h3>
                       <div className="space-y-2">
