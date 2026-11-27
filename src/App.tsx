@@ -3,7 +3,7 @@ import React, { useState, useMemo, type FormEvent } from 'react';
 // ==========================================
 // ★ Google Apps Script (GAS) Web API URL
 // ==========================================
-const GAS_API_URL = '';
+const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxk4thIeXyE39bL8bEQplwd84oWcWO8J4NHZFbr7vPvHgUj08yRBB2h9xQnCvyFckYzNA/exec';
 
 // ==========================================
 // 1. 型定義 (TypeScript)
