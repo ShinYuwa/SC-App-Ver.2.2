@@ -156,6 +156,48 @@ interface NextTierInfo {
 }
 
 // ==========================================
+// テスト用クイックログイン定義
+// ==========================================
+const QUICK_TEST_USERS: Record<string, { password: string; profile: UserProfile }> = {
+  '0': {
+    password: '0',
+    profile: {
+      id: '0',
+      name: 'SC本部 管理者',
+      centerId: 'hq',
+      center: 'SC本部',
+      role: 'super_admin',
+      hourlyWage: 0,
+      monthlyLikeLimit: 0,
+    },
+  },
+  '1': {
+    password: '1',
+    profile: {
+      id: '1',
+      name: 'テスト所長',
+      centerId: 'c1410',
+      center: '伊勢原',
+      role: 'center_admin',
+      hourlyWage: 0,
+      monthlyLikeLimit: 0,
+    },
+  },
+  '2': {
+    password: '2',
+    profile: {
+      id: '2',
+      name: 'テスト（パート）',
+      centerId: 'c1410',
+      center: '伊勢原',
+      role: 'staff',
+      hourlyWage: 1200,
+      monthlyLikeLimit: 3,
+    },
+  },
+};
+
+// ==========================================
 // 2. マスターデータ（初期値・デモフォールバック用）
 // ==========================================
 const CENTERS_DATA: CenterSummary[] = [
@@ -213,15 +255,7 @@ const SKILL_DEFINITIONS: Array<{ category: string; label: string; icon: string }
 
 const SKILL_LIST: string[] = SKILL_DEFINITIONS.map(s => `【${s.category}】${s.label}`);
 
-const DEFAULT_STAFF_USER: UserProfile = {
-  id: '1001',
-  name: '佐々木 深',
-  centerId: 'c1410',
-  center: '伊勢原',
-  role: 'staff',
-  hourlyWage: 1200,
-  monthlyLikeLimit: 3,
-};
+const DEFAULT_STAFF_USER: UserProfile = QUICK_TEST_USERS['2'].profile;
 
 // シフト提出の月別締切設定（当月：2026年11月 / 翌月：2026年12月）
 const SHIFT_MONTH_CONFIGS: Record<string, {
@@ -262,7 +296,7 @@ const INITIAL_CONFIRMED_SHIFTS: ConfirmedShiftItem[] = [
 ];
 
 const INITIAL_STAFF_LIST: PersonItem[] = [
-  { id: '2001', name: '木村 裕一', center: '伊勢原' },
+  { id: '1', name: 'テスト所長', center: '伊勢原' },
   { id: '2002', name: '島木 一友', center: '伊勢原' },
   { id: '2003', name: '猪熊 啓吾', center: '伊勢原' },
   { id: '2004', name: '岩田 能啓', center: '伊勢原' },
@@ -276,7 +310,7 @@ const INITIAL_LIKE_TARGETS: PersonItem[] = [
   { id: '1006', name: '菅田 真啓' },
   { id: '1007', name: '松井 蓮之' },
   { id: '1008', name: '中田 有祐' },
-  { id: '2001', name: '木村 裕一（社員）' },
+  { id: '1', name: 'テスト所長' },
 ];
 
 const INITIAL_MESSAGE_GROUPS: MessageGroup[] = [
@@ -591,8 +625,8 @@ export default function App() {
   // いいね（サンクスカード）関連
   const [sentCount, setSentCount] = useState<number>(1);
   const [allMessages, setAllMessages] = useState<LikeMessage[]>([
-    { id: 1, center: '伊勢原', fromId: '1002', fromName: '堀田 大暉', toId: '1001', toName: '佐々木 深', text: '朝の荷卸し手伝っていただき助かりました！', sentAt: '11/18 08:45' },
-    { id: 2, center: '伊勢原', fromId: '1004', fromName: '奥山 政幸', toId: '1001', toName: '佐々木 深', text: 'ピッキングのフォロー、助かりました！', sentAt: '11/17 15:20' },
+    { id: 1, center: '伊勢原', fromId: '1002', fromName: '堀田 大暉', toId: '2', toName: 'テスト（パート）', text: '朝の荷卸し手伝っていただき助かりました！', sentAt: '11/18 08:45' },
+    { id: 2, center: '伊勢原', fromId: '1004', fromName: '奥山 政幸', toId: '2', toName: 'テスト（パート）', text: 'ピッキングのフォロー、助かりました！', sentAt: '11/17 15:20' },
     { id: 3, center: '佐野', fromId: '3001', fromName: '佐藤 健', toId: '3002', toName: '高橋 涼介', text: '忙しい時の応援・ヘルプ、ありがとう！', sentAt: '11/16 14:10' },
   ]);
 
@@ -604,7 +638,7 @@ export default function App() {
   });
 
   const [pendingSkillApprovals, setPendingSkillApprovals] = useState<PendingSkillApproval[]>([
-    { id: 101, staffName: '佐々木 深', skillName: '【その他】フォークリフト乗務', appliedAt: '昨日 17:30' },
+    { id: 101, staffName: 'テスト（パート）', skillName: '【その他】フォークリフト乗務', appliedAt: '昨日 17:30' },
     { id: 102, staffName: '奥山 政幸', skillName: '【出荷】受注引当（集計）', appliedAt: '本日 09:15' },
   ]);
 
@@ -642,19 +676,19 @@ export default function App() {
   // ==========================================
   // ログイン処理
   // ==========================================
-  const handleLogin = async (e: FormEvent) => {
-    e.preventDefault();
+  const executeLogin = async (rawId: string, rawPw: string) => {
     setLoginError('');
+    const id = rawId.trim();
+    const pw = rawPw.trim();
 
-    const id = loginId.trim();
-    const pw = loginPassword.trim();
-
-    if (!id || !pw) {
+    if (id === '' || pw === '') {
       setLoginError('社員番号とパスワードを入力してください。');
       return;
     }
 
     setIsLoggingIn(true);
+
+    const quickMatch = QUICK_TEST_USERS[id];
 
     if (GAS_API_URL) {
       const res = await postToGas('login', { id, password: pw });
@@ -663,8 +697,8 @@ export default function App() {
       if (res && res.success && res.user) {
         const user: UserProfile = res.user;
         setCurrentUser(user);
-        if (Array.isArray(res.staffList)) setStaffList(res.staffList);
-        if (Array.isArray(res.likeTargets)) {
+        if (Array.isArray(res.staffList) && res.staffList.length > 0) setStaffList(res.staffList);
+        if (Array.isArray(res.likeTargets) && res.likeTargets.length > 0) {
           setLikeTargetList(res.likeTargets.filter((t: PersonItem) => t.id !== user.id));
         }
         if (Array.isArray(res.messageGroups) && res.messageGroups.length > 0) {
@@ -681,52 +715,43 @@ export default function App() {
         }
         setIsLoggedIn(true);
         return;
-      } else {
-        setLoginError(res?.message || '社員番号またはパスワードが正しくありません。');
+      }
+
+      if (quickMatch && quickMatch.password === pw) {
+        setCurrentUser(quickMatch.profile);
+        setLikeTargetList(INITIAL_LIKE_TARGETS.filter(t => t.id !== quickMatch.profile.id));
+        setIsLoggedIn(true);
         return;
       }
+
+      setLoginError(res?.message || '社員番号またはパスワードが正しくありません。');
+      return;
     }
 
-    // GAS未設定時のローカルデモ認証
+    // GAS未設定時のローカル認証
     setTimeout(() => {
       setIsLoggingIn(false);
-      if (id === 'admin' || id.startsWith('9')) {
-        setCurrentUser({
-          id,
-          name: 'SC本部 管理者',
-          centerId: 'hq',
-          center: 'SC本部',
-          role: 'super_admin',
-          hourlyWage: 0,
-          monthlyLikeLimit: 0,
-        });
+      if (quickMatch && quickMatch.password === pw) {
+        setCurrentUser(quickMatch.profile);
+        setLikeTargetList(INITIAL_LIKE_TARGETS.filter(t => t.id !== quickMatch.profile.id));
         setIsLoggedIn(true);
-      } else if (id.startsWith('2') || id.startsWith('c')) {
-        const centerObj = CENTERS_DATA.find(c => c.id === id) || CENTERS_DATA.find(c => c.id === 'c1410')!;
-        setCurrentUser({
-          id,
-          name: '木村 裕一',
-          centerId: centerObj.id,
-          center: centerObj.name,
-          role: 'center_admin',
-          hourlyWage: 0,
-          monthlyLikeLimit: 0,
-        });
-        setIsLoggedIn(true);
-      } else {
-        setCurrentUser({
-          id,
-          name: id === '1001' ? '佐々木 深' : `パート社員 (${id})`,
-          centerId: 'c1410',
-          center: '伊勢原',
-          role: 'staff',
-          hourlyWage: 1200,
-          monthlyLikeLimit: 3,
-        });
-        setLikeTargetList(INITIAL_LIKE_TARGETS.filter(t => t.id !== id));
-        setIsLoggedIn(true);
+        return;
       }
-    }, 300);
+      setLoginError('社員番号またはパスワードが正しくありません。（テスト用: 0 / 1 / 2）');
+    }, 200);
+  };
+
+  const handleLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    await executeLogin(loginId, loginPassword);
+  };
+
+  const handleQuickLogin = async (quickId: '0' | '1' | '2') => {
+    const target = QUICK_TEST_USERS[quickId];
+    if (!target) return;
+    setLoginId(quickId);
+    setLoginPassword(target.password);
+    await executeLogin(quickId, target.password);
   };
 
   const handleLogout = () => {
@@ -1084,7 +1109,7 @@ export default function App() {
                   type="text"
                   value={loginId}
                   onChange={(e) => setLoginId(e.target.value)}
-                  placeholder="例: 1001"
+                  placeholder="例: 0 / 1 / 2"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl p-3 text-sm focus:border-indigo-500 focus:bg-white transition-colors"
                   autoComplete="username"
                 />
@@ -1121,24 +1146,27 @@ export default function App() {
               <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
-                  onClick={() => { setLoginId('1001'); setLoginPassword('pass1234'); }}
-                  className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-700 font-bold py-1.5 px-1 rounded border border-slate-200"
-                >
-                  👤 パート<br /><span className="font-mono text-[9px] text-slate-400">ID: 1001</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLoginId('2001'); setLoginPassword('pass1234'); }}
-                  className="text-[10px] bg-slate-100 hover:bg-amber-50 text-slate-700 font-bold py-1.5 px-1 rounded border border-slate-200"
-                >
-                  🏢 センター社員<br /><span className="font-mono text-[9px] text-slate-400">ID: 2001</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setLoginId('9001'); setLoginPassword('pass1234'); }}
+                  disabled={isLoggingIn}
+                  onClick={() => handleQuickLogin('0')}
                   className="text-[10px] bg-slate-100 hover:bg-emerald-50 text-slate-700 font-bold py-1.5 px-1 rounded border border-slate-200"
                 >
-                  🌐 本部社員<br /><span className="font-mono text-[9px] text-slate-400">ID: 9001</span>
+                  🌐 SC本部 管理者<br /><span className="font-mono text-[9px] text-slate-400">ID: 0 / PW: 0</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoggingIn}
+                  onClick={() => handleQuickLogin('1')}
+                  className="text-[10px] bg-slate-100 hover:bg-amber-50 text-slate-700 font-bold py-1.5 px-1 rounded border border-slate-200"
+                >
+                  🏢 テスト所長<br /><span className="font-mono text-[9px] text-slate-400">ID: 1 / PW: 1</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoggingIn}
+                  onClick={() => handleQuickLogin('2')}
+                  className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-700 font-bold py-1.5 px-1 rounded border border-slate-200"
+                >
+                  👤 テスト（パート）<br /><span className="font-mono text-[9px] text-slate-400">ID: 2 / PW: 2</span>
                 </button>
               </div>
             </div>
