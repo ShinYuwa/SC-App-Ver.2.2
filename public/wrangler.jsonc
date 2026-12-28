@@ -1,0 +1,15 @@
+{
+  // ★ name は Cloudflare の画面で作成した Worker の名前と一致させること
+  "name": "sc-app-ver-2-2",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS"
+  },
+  // 画面で登録した環境変数をデプロイ時に消さない
+  "keep_vars": true,
+  "observability": {
+    "enabled": true
+  }
+}
