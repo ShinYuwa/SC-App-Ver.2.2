@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, type FormEvent } from 'react';
+import { ENABLE_DEMO_LOGIN, DEMO_ACCOUNTS, type DemoRole } from './demoData';
 
 // ==========================================
 // ★ 接続・セキュリティ設定
@@ -513,6 +514,8 @@ export default function App() {
   // 認証トークン（メモリ上のみで保持。ブラウザの保存領域には残さない）
   // ==========================================
   const tokenRef = useRef<string | null>(null);
+  // 報告用の簡単ログイン（デモ用アカウント）でログイン中は true
+  const [isDemo, setIsDemo] = useState<boolean>(false);
   const initialPwRef = useRef<string>('');
   const apiQueueRef = useRef<Promise<unknown>>(Promise.resolve());
   const sessionExpiredRef = useRef<(message: string) => void>(() => {});
@@ -621,6 +624,7 @@ export default function App() {
   // ==========================================
   const resetSessionState = () => {
     tokenRef.current = null;
+    setIsDemo(false);
     initialPwRef.current = '';
     setCurrentUser(EMPTY_USER);
     setStaffList([]);
@@ -755,6 +759,27 @@ export default function App() {
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     await executeLogin(loginId, loginPassword);
+  };
+
+  // 報告用の簡単ログイン（スプレッドシートに登録されたデモ用アカウントでログイン）
+  const handleDemoLogin = async (role: DemoRole) => {
+    if (!ENABLE_DEMO_LOGIN || isLoggingIn) return;
+    setLoginError('');
+    setIsLoggingIn(true);
+    resetSessionState();
+    const res = await callApi('demoLogin', { role });
+    setIsLoggingIn(false);
+    if (res && res.success && typeof res.token === 'string' && res.user) {
+      tokenRef.current = res.token;
+      setLoginId('');
+      setLoginPassword('');
+      lastActivityRef.current = Date.now();
+      applyInitialData(res);
+      setIsDemo(true);
+      setIsLoggedIn(true);
+      return;
+    }
+    setLoginError(res?.message || '簡単ログインできませんでした。通信環境を確認してください。');
   };
 
   const handleLogout = () => {
@@ -1333,6 +1358,26 @@ export default function App() {
               </button>
             </form>
 
+            {ENABLE_DEMO_LOGIN && (
+              <div className="mt-6 pt-4 border-t border-slate-100">
+                <p className="text-[10px] font-bold text-slate-500 mb-1 text-center">【報告用】簡単ログイン（デモ用アカウント）</p>
+                <p className="text-[9px] text-slate-400 mb-2 text-center">架空の社員でログインします。操作はスプレッドシートに「デモ」センターとして記録されます。</p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {DEMO_ACCOUNTS.map((a) => (
+                    <button
+                      key={a.role}
+                      type="button"
+                      disabled={isLoggingIn}
+                      onClick={() => handleDemoLogin(a.role)}
+                      className="text-[10px] bg-slate-100 hover:bg-indigo-50 text-slate-700 font-bold py-2 px-1 rounded border border-slate-200"
+                    >
+                      {a.icon} {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <p className="mt-5 text-[10px] text-slate-400 text-center leading-relaxed">
               パスワードを忘れた場合は、センターの社員に再発行を依頼してください。<br />
               ログインは{IDLE_LOGOUT_MINUTES}分間操作がないと自動で終了します。
@@ -1346,6 +1391,12 @@ export default function App() {
          ========================================== */}
       {isLoggedIn && (
         <>
+          {isDemo && (
+            <div className="bg-amber-400 text-amber-950 text-[10px] font-bold text-center px-2 py-1 shrink-0 w-full">
+              デモ用アカウントで操作中：架空の社員です。操作は「デモ」センターとして記録されます
+            </div>
+          )}
+
           {/* 1時間単位選択モーダル */}
           {selectedDateKey !== null && (
             <div className="fixed inset-0 bg-slate-900/60 z-50 flex items-end sm:items-center justify-center sm:p-4 pb-0">
